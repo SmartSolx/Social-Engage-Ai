@@ -9,8 +9,26 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
+      - name: Verify cPanel FTP secrets are configured
+        env:
+          FTP_SERVER: ${{ secrets.CPANEL_FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.CPANEL_FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.CPANEL_FTP_PASSWORD }}
+          APP_DIR: ${{ secrets.CPANEL_APP_DIR }}
+        run: |
+          missing=0
+          if [ -z "$FTP_SERVER" ]; then echo "::error::Missing secret CPANEL_FTP_SERVER"; missing=1; fi
+          if [ -z "$FTP_USERNAME" ]; then echo "::error::Missing secret CPANEL_FTP_USERNAME"; missing=1; fi
+          if [ -z "$FTP_PASSWORD" ]; then echo "::error::Missing secret CPANEL_FTP_PASSWORD"; missing=1; fi
+          if [ -z "$APP_DIR" ]; then echo "::error::Missing secret CPANEL_APP_DIR (e.g. social-engage-ai/)"; missing=1; fi
+          if [ "$missing" -eq 1 ]; then
+            echo "Add these secrets in GitHub: Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -35,13 +53,14 @@ jobs:
           cp -r web/src deploy-dist/src
           cp web/package.json web/package-lock.json web/next.config.ts web/server.js web/tsconfig.json deploy-dist/
 
-      - name: Upload bundle to cPanel via FTP/FTPS
+      - name: Upload bundle to cPanel via FTPS
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.CPANEL_FTP_SERVER }}
           username: ${{ secrets.CPANEL_FTP_USERNAME }}
           password: ${{ secrets.CPANEL_FTP_PASSWORD }}
           protocol: ftps
+          security: loose
           local-dir: ./deploy-dist/
           server-dir: ${{ secrets.CPANEL_APP_DIR }}
           dangerous-clean-slate: false
