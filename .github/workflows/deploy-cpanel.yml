@@ -10,6 +10,8 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CPANEL_SSH_HOST_SET: ${{ secrets.CPANEL_SSH_HOST != '' }}
 
     steps:
       - name: Verify cPanel FTP secrets are configured
@@ -66,7 +68,7 @@ jobs:
           dangerous-clean-slate: false
 
       - name: Install prod deps & restart Node.js app via SSH (optional)
-        if: ${{ secrets.CPANEL_SSH_HOST != '' }}
+        if: env.CPANEL_SSH_HOST_SET == 'true'
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.CPANEL_SSH_HOST }}
