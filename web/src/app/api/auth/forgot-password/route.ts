@@ -1,32 +1,8 @@
 import { jsonError, jsonOk } from "@/lib/api-utils";
 import { createPasswordResetCode } from "@/lib/db/store";
+import { sendOtpEmail } from "@/lib/email";
 import { validateGmailAddress } from "@/lib/email-validation";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-
-async function trySendResetEmail(email: string, code: string): Promise<boolean> {
-  const resendKey = process.env.RESEND_API_KEY;
-  const fromEmail = process.env.EMAIL_FROM || "noreply@socialengage.ai";
-  if (!resendKey) return false;
-
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${resendKey}`,
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [email],
-        subject: "Social Engage AI — Password Reset Code",
-        text: `Your Social Engage AI password reset code is: ${code}\n\nThis code expires in 15 minutes.`,
-      }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 export async function POST(req: Request) {
   const ip = getClientIp(req.headers);
@@ -49,21 +25,22 @@ export async function POST(req: Request) {
 
   const created = createPasswordResetCode(emailCheck.email);
   if (!created) {
-    // Do not reveal whether an email is registered
     return jsonOk({
       ok: true,
-      message: "If an account exists for that Gmail address, a 6-digit reset code has been issued.",
+      message: "If an account exists for that Gmail address, a 6-digit reset code has been sent.",
     });
   }
 
-  const emailSent = await trySendResetEmail(emailCheck.email, created.code);
+  const emailRes = await sendOtpEmail(emailCheck.email, created.code, "reset");
 
   return jsonOk({
     ok: true,
-    emailSent,
-    message: emailSent
+    emailSent: emailRes.sent,
+    message: emailRes.sent
       ? "A 6-digit password reset code has been sent to your Gmail address."
-      : "No email provider (RESEND_API_KEY) is configured on this server. Use the verification code below to complete your reset.",
-    ...(!emailSent ? { devResetCode: created.code } : {}),
+      : "No email provider (SMTP/Resend) is configured on this server. Use the verification code below in dev mode.",
+    ...(!emailRes.sent && process.env.NODE_ENV !== "production"
+      ? { devResetCode: created.code }
+      : {}),
   });
 }

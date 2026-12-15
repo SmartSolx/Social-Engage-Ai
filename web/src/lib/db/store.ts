@@ -23,6 +23,19 @@ interface PasswordResetEntry {
   expiresAt: string;
 }
 
+export interface OtpChallengeEntry {
+  id: string;
+  email: string;
+  purpose: "login" | "signup";
+  codeHash: string;
+  attempts: number;
+  maxAttempts: number;
+  pendingFullName?: string;
+  pendingPasswordHash?: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
 interface DatabaseSchema {
   profiles: Profile[];
   writingPersonas: WritingPersona[];
@@ -34,6 +47,7 @@ interface DatabaseSchema {
   extensionDevices: ExtensionDevice[];
   pairingSessions: ExtensionPairingSession[];
   passwordResets: PasswordResetEntry[];
+  otpChallenges: OtpChallengeEntry[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -115,6 +129,7 @@ function createInitialDb(): DatabaseSchema {
     extensionDevices: [],
     pairingSessions: [],
     passwordResets: [],
+    otpChallenges: [],
   };
 }
 
@@ -144,6 +159,7 @@ function readDb(): DatabaseSchema {
       extensionDevices: parsed.extensionDevices || [],
       pairingSessions: parsed.pairingSessions || [],
       passwordResets: parsed.passwordResets || [],
+      otpChallenges: parsed.otpChallenges || [],
     };
   } catch {
     const fallback = createInitialDb();
@@ -178,6 +194,20 @@ export function createUserAccount(params: {
   fullName: string;
   role?: "user" | "admin";
 }): Profile {
+  return createUserAccountWithHash({
+    email: params.email,
+    passwordHash: hashPassword(params.password),
+    fullName: params.fullName,
+    role: params.role,
+  });
+}
+
+export function createUserAccountWithHash(params: {
+  email: string;
+  passwordHash: string;
+  fullName: string;
+  role?: "user" | "admin";
+}): Profile {
   const db = readDb();
   const normalizedEmail = params.email.trim().toLowerCase();
   if (db.profiles.some((p) => p.email.toLowerCase() === normalizedEmail)) {
@@ -197,7 +227,7 @@ export function createUserAccount(params: {
   const profile: Profile = {
     id: userId,
     email: normalizedEmail,
-    passwordHash: hashPassword(params.password),
+    passwordHash: params.passwordHash,
     fullName: params.fullName.trim() || normalizedEmail.split("@")[0],
     avatarUrl: "",
     role,
@@ -840,4 +870,183 @@ export function resetPasswordWithCode(
   db.passwordResets.splice(matchIdx, 1);
   writeDb(db);
   return true;
+}
+
+function hashOtpCode(code: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const digest = crypto.createHmac("sha256", salt).update(code).digest("hex");
+  return `${salt}:${digest}`;
+}
+
+function verifyOtpCodeHash(code: string, stored: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  const actualBuf = Buffer.from(
+    crypto.createHmac("sha256", salt).update(code).digest("hex"),
+    "hex"
+  );
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+export function createOtpChallenge(params: {
+  email: string;
+  purpose: "login" | "signup";
+  pendingFullName?: string;
+  pendingPasswordHash?: string;
+}): { challengeId: string; code: string; expiresAt: string } {
+  const db = readDb();
+  const normalized = params.email.trim().toLowerCase();
+  const now = Date.now();
+  const code = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+  const challengeId = crypto.randomUUID();
+
+  // Remove expired challenges and any prior challenge for same email+purpose
+  db.otpChallenges = (db.otpChallenges || []).filter(
+    (c) =>
+      new Date(c.expiresAt).getTime() > now &&
+      !(c.email.toLowerCase() === normalized && c.purpose === params.purpose)
+  );
+
+  db.otpChallenges.push({
+    id: challengeId,
+    email: normalized,
+    purpose: params.purpose,
+    codeHash: hashOtpCode(code),
+    attempts: 0,
+    maxAttempts: 5,
+    pendingFullName: params.pendingFullName,
+    pendingPasswordHash: params.pendingPasswordHash,
+    expiresAt,
+    createdAt: new Date(now).toISOString(),
+  });
+  writeDb(db);
+  return { challengeId, code, expiresAt };
+}
+
+export function resendOtpChallenge(params: {
+  challengeId: string;
+  email: string;
+  purpose: "login" | "signup";
+}):
+  | { ok: true; code: string; expiresAt: string }
+  | { ok: false; error: string; status: number } {
+  const db = readDb();
+  const normalized = params.email.trim().toLowerCase();
+  const now = Date.now();
+
+  const idx = (db.otpChallenges || []).findIndex(
+    (c) =>
+      c.id === params.challengeId &&
+      c.email.toLowerCase() === normalized &&
+      c.purpose === params.purpose
+  );
+
+  if (idx === -1) {
+    return {
+      ok: false,
+      error: "Verification session expired. Please submit your credentials again.",
+      status: 404,
+    };
+  }
+
+  const existing = db.otpChallenges[idx];
+  const elapsedSeconds = Math.floor((now - new Date(existing.createdAt).getTime()) / 1000);
+  if (elapsedSeconds < 30) {
+    return {
+      ok: false,
+      error: `Please wait ${30 - elapsedSeconds}s before requesting a new code.`,
+      status: 429,
+    };
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+
+  db.otpChallenges[idx] = {
+    ...existing,
+    codeHash: hashOtpCode(code),
+    attempts: 0,
+    expiresAt,
+    createdAt: new Date(now).toISOString(),
+  };
+  writeDb(db);
+  return { ok: true, code, expiresAt };
+}
+
+export function verifyOtpChallenge(params: {
+  challengeId: string;
+  email: string;
+  purpose: "login" | "signup";
+  code: string;
+}):
+  | { ok: true; challenge: OtpChallengeEntry }
+  | { ok: false; error: string; status: number } {
+  const db = readDb();
+  const normalized = params.email.trim().toLowerCase();
+  const now = Date.now();
+
+  const idx = (db.otpChallenges || []).findIndex(
+    (c) =>
+      c.id === params.challengeId &&
+      c.email.toLowerCase() === normalized &&
+      c.purpose === params.purpose
+  );
+
+  if (idx === -1) {
+    return {
+      ok: false,
+      error: "Verification session not found or expired. Please start again.",
+      status: 404,
+    };
+  }
+
+  const challenge = db.otpChallenges[idx];
+  if (new Date(challenge.expiresAt).getTime() <= now) {
+    db.otpChallenges.splice(idx, 1);
+    writeDb(db);
+    return {
+      ok: false,
+      error: "This verification code has expired. Please request a new code.",
+      status: 400,
+    };
+  }
+
+  if (challenge.attempts >= challenge.maxAttempts) {
+    db.otpChallenges.splice(idx, 1);
+    writeDb(db);
+    return {
+      ok: false,
+      error: "Maximum verification attempts exceeded. Please request a new code.",
+      status: 429,
+    };
+  }
+
+  if (!verifyOtpCodeHash(params.code.trim(), challenge.codeHash)) {
+    const nextAttempts = challenge.attempts + 1;
+    const remaining = challenge.maxAttempts - nextAttempts;
+    if (remaining <= 0) {
+      db.otpChallenges.splice(idx, 1);
+      writeDb(db);
+      return {
+        ok: false,
+        error: "Too many incorrect attempts. Please request a new verification code.",
+        status: 429,
+      };
+    }
+    db.otpChallenges[idx] = { ...challenge, attempts: nextAttempts };
+    writeDb(db);
+    return {
+      ok: false,
+      error: `Invalid verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
+      status: 400,
+    };
+  }
+
+  db.otpChallenges.splice(idx, 1);
+  writeDb(db);
+  return { ok: true, challenge };
 }

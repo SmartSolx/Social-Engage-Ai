@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { createSessionCookieToken, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "@/lib/auth";
 import { isValidEmail, jsonError, sanitizeEmail } from "@/lib/api-utils";
 import { verifyPassword } from "@/lib/crypto";
-import { findProfileByEmail } from "@/lib/db/store";
+import { createOtpChallenge, findProfileByEmail } from "@/lib/db/store";
+import { sendOtpEmail } from "@/lib/email";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
@@ -33,24 +33,29 @@ export async function POST(req: Request) {
     return jsonError("Invalid email or password.", 401);
   }
 
-  const token = createSessionCookieToken(profile);
-  const res = NextResponse.json({
+  const challenge = createOtpChallenge({
+    email: profile.email,
+    purpose: "login",
+  });
+
+  const emailRes = await sendOtpEmail(profile.email, challenge.code, "login");
+  if (!emailRes.sent && process.env.NODE_ENV === "production") {
+    return jsonError(
+      "Email delivery is not configured on this server. Please configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+      503
+    );
+  }
+
+  return NextResponse.json({
     ok: true,
-    user: {
-      id: profile.id,
-      email: profile.email,
-      fullName: profile.fullName,
-      role: profile.role,
-    },
+    requiresOtp: true,
+    purpose: "login",
+    challengeId: challenge.challengeId,
+    email: profile.email,
+    expiresAt: challenge.expiresAt,
+    emailSent: emailRes.sent,
+    ...(!emailRes.sent && process.env.NODE_ENV !== "production"
+      ? { devOtpCode: challenge.code }
+      : {}),
   });
-
-  res.cookies.set(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
-
-  return res;
 }

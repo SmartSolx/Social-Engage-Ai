@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { createSessionCookieToken, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "@/lib/auth";
 import { jsonError } from "@/lib/api-utils";
+import { hashPassword } from "@/lib/crypto";
+import { createOtpChallenge, findProfileByEmail } from "@/lib/db/store";
+import { sendOtpEmail } from "@/lib/email";
 import { validateGmailAddress } from "@/lib/email-validation";
-import { createUserAccount } from "@/lib/db/store";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
@@ -36,34 +37,38 @@ export async function POST(req: Request) {
     return jsonError("Full name must be 100 characters or fewer.", 400);
   }
 
-  try {
-    const profile = createUserAccount({ email, password, fullName });
-    const token = createSessionCookieToken(profile);
-
-    const res = NextResponse.json(
-      {
-        ok: true,
-        user: {
-          id: profile.id,
-          email: profile.email,
-          fullName: profile.fullName,
-          role: profile.role,
-        },
-      },
-      { status: 201 }
-    );
-
-    res.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: SESSION_TTL_SECONDS,
-    });
-
-    return res;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not create account.";
-    return jsonError(message, 409);
+  if (findProfileByEmail(email)) {
+    return jsonError("An account with this email already exists.", 409);
   }
+
+  const challenge = createOtpChallenge({
+    email,
+    purpose: "signup",
+    pendingFullName: fullName || email.split("@")[0],
+    pendingPasswordHash: hashPassword(password),
+  });
+
+  const emailRes = await sendOtpEmail(email, challenge.code, "signup");
+  if (!emailRes.sent && process.env.NODE_ENV === "production") {
+    return jsonError(
+      "Email delivery is not configured on this server. Please configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+      503
+    );
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      requiresOtp: true,
+      purpose: "signup",
+      challengeId: challenge.challengeId,
+      email,
+      expiresAt: challenge.expiresAt,
+      emailSent: emailRes.sent,
+      ...(!emailRes.sent && process.env.NODE_ENV !== "production"
+        ? { devOtpCode: challenge.code }
+        : {}),
+    },
+    { status: 200 }
+  );
 }

@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BrandLogo } from "@/components/BrandLogo";
+import { OtpVerificationStep } from "@/components/OtpVerificationStep";
 import { Button, Card } from "@/components/ui/primitives";
 import { validateGmailAddress } from "@/lib/email-validation";
 
@@ -18,6 +19,11 @@ function SignUpForm() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [otpChallenge, setOtpChallenge] = useState<{
+    challengeId: string;
+    email: string;
+    devCode?: string;
+  } | null>(null);
 
   const emailValidation = validateGmailAddress(email);
   const inlineEmailError =
@@ -50,6 +56,14 @@ function SignUpForm() {
         setError(data.error || "Could not create account.");
         return;
       }
+      if (data.requiresOtp && data.challengeId) {
+        setOtpChallenge({
+          challengeId: data.challengeId,
+          email: data.email || emailValidation.email,
+          devCode: data.devOtpCode,
+        });
+        return;
+      }
       router.push(nextUrl);
       router.refresh();
     } catch {
@@ -65,22 +79,40 @@ function SignUpForm() {
         <div className="flex justify-center mb-4">
           <BrandLogo size="lg" />
         </div>
-        <h1 className="text-2xl font-bold text-white">Create Your Account</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Start free with 30 monthly AI comment generations
-        </p>
+        {!otpChallenge && (
+          <>
+            <h1 className="text-2xl font-bold text-white">Create Your Account</h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Start free with 30 monthly AI comment generations
+            </p>
+          </>
+        )}
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300"
-        >
-          {error}
-        </div>
-      )}
+      {otpChallenge ? (
+        <OtpVerificationStep
+          challengeId={otpChallenge.challengeId}
+          email={otpChallenge.email}
+          purpose="signup"
+          initialDevCode={otpChallenge.devCode}
+          onVerified={() => {
+            router.push(nextUrl);
+            router.refresh();
+          }}
+          onBack={() => setOtpChallenge(null)}
+        />
+      ) : (
+        <>
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300"
+            >
+              {error}
+            </div>
+          )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label htmlFor="signup-name" className="block text-xs font-medium text-slate-300 mb-1.5">
             Full Name
@@ -153,6 +185,8 @@ function SignUpForm() {
           Log In
         </Link>
       </p>
+        </>
+      )}
     </Card>
   );
 }
