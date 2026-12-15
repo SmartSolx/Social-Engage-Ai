@@ -1,0 +1,61 @@
+name: Deploy Social Engage AI to cPanel
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies & build Next.js
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prepare cPanel deployment bundle
+        run: |
+          mkdir -p deploy-dist
+          cp -r web/.next deploy-dist/.next
+          cp -r web/public deploy-dist/public
+          cp -r web/src deploy-dist/src
+          cp web/package.json web/package-lock.json web/next.config.ts web/server.js web/tsconfig.json deploy-dist/
+
+      - name: Upload bundle to cPanel via FTP/FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.CPANEL_FTP_SERVER }}
+          username: ${{ secrets.CPANEL_FTP_USERNAME }}
+          password: ${{ secrets.CPANEL_FTP_PASSWORD }}
+          protocol: ftps
+          local-dir: ./deploy-dist/
+          server-dir: ${{ secrets.CPANEL_APP_DIR }}
+          dangerous-clean-slate: false
+
+      - name: Install prod deps & restart Node.js app via SSH (optional)
+        if: ${{ secrets.CPANEL_SSH_HOST != '' }}
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.CPANEL_SSH_HOST }}
+          username: ${{ secrets.CPANEL_SSH_USERNAME }}
+          key: ${{ secrets.CPANEL_SSH_KEY }}
+          port: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          script: |
+            cd ${{ secrets.CPANEL_SSH_APP_PATH }}
+            npm install --omit=dev
+            mkdir -p tmp
+            touch tmp/restart.txt

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Social Engage AI</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Social Engage AI" class="brand-icon" />
+        <div>
+          <h1 class="title">Social Engage AI</h1>
+          <p class="subtitle">LinkedIn, Facebook &amp; X Comment Assistant</p>
+        </div>
+      </div>
+      <span id="mode-badge" class="badge badge-demo">Demo Mode</span>
+    </header>
+
+    <section class="card">
+      <div class="card-title">Social Engage AI Cloud Account</div>
+
+      <div id="saas-connected-view" class="hidden">
+        <div class="saas-info">
+          <div class="saas-row">
+            <span class="saas-label">Account</span>
+            <strong id="saas-user-email" class="saas-val">-</strong>
+          </div>
+          <div class="saas-row">
+            <span class="saas-label">Plan &amp; Quota</span>
+            <span id="saas-usage-text" class="saas-val">-</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="saas-sync-btn" type="button" class="btn btn-primary">Sync Persona &amp; Settings</button>
+          <button id="saas-disconnect-btn" type="button" class="btn btn-secondary">Disconnect</button>
+        </div>
+      </div>
+
+      <div id="saas-disconnected-view">
+        <div class="field">
+          <label for="saas-url-input">SaaS App URL</label>
+          <input id="saas-url-input" type="url" value="http://localhost:3000" placeholder="https://your-app.com" />
+        </div>
+        <div class="actions">
+          <button id="saas-connect-btn" type="button" class="btn btn-primary">Connect Account</button>
+          <button id="saas-manual-toggle" type="button" class="btn btn-secondary">Paste Token</button>
+        </div>
+        <div id="saas-manual-box" class="field hidden" style="margin-top:8px;">
+          <label for="saas-token-input">Extension Token</label>
+          <div class="input-group">
+            <input id="saas-token-input" type="password" placeholder="Paste token from /extension-connect" />
+            <button id="saas-token-save-btn" type="button" class="icon-btn">Link</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">Active Platforms</div>
+      <div class="toggle-row">
+        <label class="toggle-label" for="toggle-linkedin">
+          <span>LinkedIn Comment Boxes</span>
+          <input id="toggle-linkedin" type="checkbox" checked />
+        </label>
+        <label class="toggle-label" for="toggle-facebook">
+          <span>Facebook Comment Boxes</span>
+          <input id="toggle-facebook" type="checkbox" checked />
+        </label>
+        <label class="toggle-label" for="toggle-x">
+          <span>X (Twitter) Reply Boxes</span>
+          <input id="toggle-x" type="checkbox" checked />
+        </label>
+      </div>
+    </section>
+
+    <form id="settings-form" class="card">
+      <div class="card-title">Local AI Provider Fallback (Optional BYOK)</div>
+
+      <div class="field">
+        <label for="provider-select">Provider</label>
+        <select id="provider-select">
+          <option value="groq">Groq (Free • Ultra-Fast Llama 3.1 / 3.3)</option>
+          <option value="gemini">Google AI Studio (Free • Gemini Flash)</option>
+          <option value="openrouter">OpenRouter (Free • :free Models)</option>
+          <option value="cloudflare">Cloudflare Workers AI (Free • 10k Neurons/day)</option>
+          <option value="custom">Custom Free / Local OpenAI-Compatible</option>
+        </select>
+        <p id="provider-hint" class="field-hint"></p>
+      </div>
+
+      <div id="cloudflare-account-field" class="field hidden">
+        <label for="cloudflare-account-input">Cloudflare Account ID</label>
+        <input id="cloudflare-account-input" type="text" placeholder="32-character Cloudflare Account ID" />
+      </div>
+
+      <div id="cloudflare-email-field" class="field hidden">
+        <label for="cloudflare-email-input">Cloudflare Account Email (for Global API Key)</label>
+        <input id="cloudflare-email-input" type="email" placeholder="you@example.com (leave blank for API Token)" />
+      </div>
+
+      <div id="custom-endpoint-field" class="field hidden">
+        <label for="custom-endpoint-input">Endpoint URL</label>
+        <input id="custom-endpoint-input" type="url" placeholder="https://api.groq.com/openai/v1/chat/completions" />
+      </div>
+
+      <div class="field">
+        <label for="api-key-input">Local API Key / Token (only needed if disconnected)</label>
+        <div class="input-group">
+          <input id="api-key-input" type="password" placeholder="Paste free API key (blank = Demo Preview)"
+            autocomplete="off" />
+          <button id="toggle-key-btn" type="button" class="icon-btn" title="Show/Hide key">
+            Show
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="model-input">Model Override (optional)</label>
+        <input id="model-input" type="text" placeholder="llama-3.1-8b-instant" />
+      </div>
+
+      <div class="field">
+        <label for="persona-input">Your Voice / Background (synced when connected)</label>
+        <input id="persona-input" type="text" placeholder="e.g., B2B SaaS founder, practical and direct" />
+      </div>
+
+      <div class="actions">
+        <button id="save-btn" type="submit" class="btn btn-primary">Save Settings</button>
+        <button id="test-btn" type="button" class="btn btn-secondary">Test AI</button>
+      </div>
+    </form>
+
+    <div id="status-box" class="status-box hidden" role="status" aria-live="polite"></div>
+
+    <footer class="footer">
+      Click the <strong>AI</strong> badge inside any LinkedIn, Facebook, or X comment box to open the tone menu.
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,19 @@
+# Dependencies & Build Outputs
+node_modules/
+web/node_modules/
+web/.next/
+web/out/
+deploy-dist/
+
+# Local Runtime Data & Secrets
+web/.data/
+.env
+.env.local
+web/.env
+web/.env.local
+*.log
+web/web.zip
+
+# OS / Editor
+.DS_Store
+Thumbs.db
