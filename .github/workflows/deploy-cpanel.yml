@@ -9,7 +9,7 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       CPANEL_SSH_HOST_SET: ${{ secrets.CPANEL_SSH_HOST != '' }}
 
@@ -47,13 +47,16 @@ jobs:
           npm ci
           npm run build
 
-      - name: Prepare cPanel deployment bundle
+      - name: Prepare slim cPanel deployment bundle (exclude .next/cache)
         run: |
           mkdir -p deploy-dist
           cp -r web/.next deploy-dist/.next
+          rm -rf deploy-dist/.next/cache
+          find deploy-dist/.next -name "*.map" -type f -delete
           cp -r web/public deploy-dist/public
           cp -r web/src deploy-dist/src
           cp web/package.json web/package-lock.json web/next.config.ts web/server.js web/tsconfig.json deploy-dist/
+          echo "Bundle file count: $(find deploy-dist -type f | wc -l)"
 
       - name: Upload bundle to cPanel via FTPS
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
