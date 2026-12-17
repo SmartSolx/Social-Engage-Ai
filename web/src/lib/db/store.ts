@@ -7,9 +7,14 @@ import type {
   ExtensionPairingSession,
   OAuthIdentity,
   OAuthProviderId,
+  PaymentGatewayId,
+  PaymentMethodId,
+  PaymentTransaction,
   PlanId,
   Profile,
+  SavedTargetProfile,
   SubscriptionPlan,
+  TargetProfilePlatform,
   UsageRecord,
   UsageSummary,
   UserSettings,
@@ -17,6 +22,8 @@ import type {
   WritingPersona,
 } from "@/lib/db/types";
 import type { SocialPlatform, ToneId } from "@/lib/tones";
+
+export const MAX_SAVED_PROFILES = 50;
 
 interface DatabaseSchema {
   profiles: Profile[];
@@ -29,6 +36,8 @@ interface DatabaseSchema {
   usageRecords: UsageRecord[];
   extensionDevices: ExtensionDevice[];
   pairingSessions: ExtensionPairingSession[];
+  paymentTransactions: PaymentTransaction[];
+  savedProfiles: SavedTargetProfile[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -110,6 +119,8 @@ function createInitialDb(): DatabaseSchema {
     usageRecords: [],
     extensionDevices: [],
     pairingSessions: [],
+    paymentTransactions: [],
+    savedProfiles: [],
   };
 }
 
@@ -139,6 +150,8 @@ function readDb(): DatabaseSchema {
       usageRecords: parsed.usageRecords || [],
       extensionDevices: parsed.extensionDevices || [],
       pairingSessions: parsed.pairingSessions || [],
+      paymentTransactions: parsed.paymentTransactions || [],
+      savedProfiles: parsed.savedProfiles || [],
     };
   } catch {
     const fallback = createInitialDb();
@@ -941,4 +954,190 @@ export function setUserRole(userId: string, role: "user" | "admin"): Profile | n
   };
   writeDb(db);
   return db.profiles[idx];
+}
+
+// ==========================================
+// PAYMENT TRANSACTIONS & CHECKOUT
+// ==========================================
+export function createPaymentTransaction(params: {
+  userId: string;
+  planId: PlanId;
+  amount: number;
+  paymentMethod: PaymentMethodId;
+  gateway: PaymentGatewayId;
+}): PaymentTransaction {
+  const db = readDb();
+  const now = new Date().toISOString();
+  const tx: PaymentTransaction = {
+    id: crypto.randomUUID(),
+    tranId: `SEA-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+    userId: params.userId,
+    planId: params.planId,
+    amount: params.amount,
+    currency: "USD",
+    paymentMethod: params.paymentMethod,
+    gateway: params.gateway,
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.paymentTransactions.unshift(tx);
+  writeDb(db);
+  return tx;
+}
+
+export function getPaymentTransactionByTranId(tranId: string): PaymentTransaction | null {
+  const db = readDb();
+  return db.paymentTransactions.find((t) => t.tranId === tranId) || null;
+}
+
+export function listUserTransactions(userId: string, limit = 20): PaymentTransaction[] {
+  const db = readDb();
+  return db.paymentTransactions.filter((t) => t.userId === userId).slice(0, limit);
+}
+
+export function completePaymentTransaction(
+  tranId: string,
+  gatewayValId?: string
+): { transaction: PaymentTransaction; subscription: UserSubscription } | null {
+  const db = readDb();
+  const idx = db.paymentTransactions.findIndex((t) => t.tranId === tranId);
+  if (idx === -1) return null;
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const tx = db.paymentTransactions[idx];
+
+  db.paymentTransactions[idx] = {
+    ...tx,
+    status: "paid",
+    gatewayValId: gatewayValId || tx.gatewayValId,
+    updatedAt: now.toISOString(),
+  };
+
+  const subIdx = db.userSubscriptions.findIndex((s) => s.userId === tx.userId);
+  let subscription: UserSubscription;
+  if (subIdx === -1) {
+    subscription = {
+      id: crypto.randomUUID(),
+      userId: tx.userId,
+      planId: tx.planId,
+      status: "active",
+      startedAt: now.toISOString(),
+      expiresAt,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    db.userSubscriptions.push(subscription);
+  } else {
+    subscription = {
+      ...db.userSubscriptions[subIdx],
+      planId: tx.planId,
+      status: "active",
+      startedAt: now.toISOString(),
+      expiresAt,
+      updatedAt: now.toISOString(),
+    };
+    db.userSubscriptions[subIdx] = subscription;
+  }
+
+  writeDb(db);
+  return { transaction: db.paymentTransactions[idx], subscription };
+}
+
+export function updatePaymentTransactionStatus(
+  tranId: string,
+  status: "failed" | "canceled"
+): PaymentTransaction | null {
+  const db = readDb();
+  const idx = db.paymentTransactions.findIndex((t) => t.tranId === tranId);
+  if (idx === -1) return null;
+  db.paymentTransactions[idx] = {
+    ...db.paymentTransactions[idx],
+    status,
+    updatedAt: new Date().toISOString(),
+  };
+  writeDb(db);
+  return db.paymentTransactions[idx];
+}
+
+// ==========================================
+// SAVED TARGET PROFILES (MAX 50 PER USER)
+// ==========================================
+export function listSavedProfiles(userId: string): SavedTargetProfile[] {
+  const db = readDb();
+  return db.savedProfiles
+    .filter((p) => p.userId === userId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function createSavedProfile(params: {
+  userId: string;
+  name: string;
+  platform: TargetProfilePlatform;
+  profileUrl: string;
+  notes?: string;
+}):
+  | { ok: true; profile: SavedTargetProfile }
+  | { ok: false; error: string; status: number } {
+  const db = readDb();
+  const existing = db.savedProfiles.filter((p) => p.userId === params.userId);
+  if (existing.length >= MAX_SAVED_PROFILES) {
+    return {
+      ok: false,
+      error: `Limit reached: You can save up to ${MAX_SAVED_PROFILES} target profiles. Delete an existing profile to add a new one.`,
+      status: 403,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const profile: SavedTargetProfile = {
+    id: crypto.randomUUID(),
+    userId: params.userId,
+    name: params.name.trim(),
+    platform: params.platform,
+    profileUrl: params.profileUrl.trim(),
+    notes: (params.notes || "").trim(),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.savedProfiles.unshift(profile);
+  writeDb(db);
+  return { ok: true, profile };
+}
+
+export function updateSavedProfile(
+  userId: string,
+  id: string,
+  updates: {
+    name?: string;
+    platform?: TargetProfilePlatform;
+    profileUrl?: string;
+    notes?: string;
+  }
+): SavedTargetProfile | null {
+  const db = readDb();
+  const idx = db.savedProfiles.findIndex((p) => p.id === id && p.userId === userId);
+  if (idx === -1) return null;
+
+  db.savedProfiles[idx] = {
+    ...db.savedProfiles[idx],
+    ...(updates.name !== undefined ? { name: updates.name.trim() } : {}),
+    ...(updates.platform !== undefined ? { platform: updates.platform } : {}),
+    ...(updates.profileUrl !== undefined ? { profileUrl: updates.profileUrl.trim() } : {}),
+    ...(updates.notes !== undefined ? { notes: updates.notes.trim() } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  writeDb(db);
+  return db.savedProfiles[idx];
+}
+
+export function deleteSavedProfile(userId: string, id: string): boolean {
+  const db = readDb();
+  const idx = db.savedProfiles.findIndex((p) => p.id === id && p.userId === userId);
+  if (idx === -1) return false;
+  db.savedProfiles.splice(idx, 1);
+  writeDb(db);
+  return true;
 }

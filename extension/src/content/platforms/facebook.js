@@ -291,13 +291,68 @@
     return true;
   }
 
+  const INBOX_LABEL_RE = /(message|chat|send a message|^aa$)/i;
+
+  function findInboxEditors(scope = document) {
+    const editors = new Set();
+    scope.querySelectorAll(EDITOR_SELECTOR).forEach((el) => {
+      if (!el || el.nodeType !== 1) return;
+      if (el.closest('[role="banner"], [role="navigation"]')) return;
+      const label = [
+        el.getAttribute("aria-label") || "",
+        el.getAttribute("aria-placeholder") || "",
+        el.getAttribute("data-placeholder") || "",
+      ].join(" ");
+      if (EXCLUDED_LABEL_RE.test(label) && !/message/i.test(label)) return;
+      const inMessengerThread = Boolean(
+        el.closest('[aria-label*="Conversation" i], [data-pagelet*="Chat" i], [role="dialog"]')
+      );
+      if (INBOX_LABEL_RE.test(label) || (inMessengerThread && !COMMENT_LABEL_RE.test(label))) {
+        if (isElementVisible(el)) editors.add(el);
+      }
+    });
+    return [...editors];
+  }
+
+  function extractInboxContext(editor) {
+    const thread =
+      editor.closest('[aria-label*="Conversation" i], [role="dialog"], [role="main"]') ||
+      document;
+
+    let senderName = "";
+    const headerEl = thread.querySelector("h1 span, h2 span, [role='heading'] span");
+    if (headerEl) {
+      senderName = normalizeText(headerEl.innerText || headerEl.textContent);
+    }
+
+    const msgNodes = [
+      ...thread.querySelectorAll('[data-scope="messages_table"] [dir="auto"], [role="row"] [dir="auto"]'),
+    ];
+    const recentTexts = msgNodes
+      .slice(-4)
+      .map((n) => normalizeText(n.innerText || n.textContent))
+      .filter((t) => t.length > 1);
+
+    const incomingMessage = recentTexts.join("\n").slice(0, 2500);
+
+    return {
+      platform: "facebook",
+      author: senderName,
+      incomingMessage,
+      postText: incomingMessage,
+      pageUrl: window.location.href,
+    };
+  }
+
   root.platforms = root.platforms || {};
   root.platforms.facebook = {
     id: "facebook",
     matchesHost: (hostname) => /(^|\.)facebook\.com$/i.test(hostname),
     findCommentEditors,
+    findInboxEditors,
     findAnchorContainer,
     extractContext,
+    extractInboxContext,
     insertComment,
   };
 })();

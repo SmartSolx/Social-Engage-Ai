@@ -146,3 +146,35 @@ export interface UsageSummary {
   allowedTones: ToneId[];
   isLimitReached: boolean;
 }
+
+export type PaymentMethodId = "visa" | "mastercard" | "bkash" | "nagad" | "rocket";
+export type PaymentGatewayId = "sslcommerz" | "stripe" | "sandbox";
+export type PaymentStatus = "pending" | "paid" | "failed" | "canceled";
+
+export interface PaymentTransaction {
+  id: string;
+  tranId: string;
+  userId: string;
+  planId: PlanId;
+  amount: number;
+  currency: "USD";
+  paymentMethod: PaymentMethodId;
+  gateway: PaymentGatewayId;
+  status: PaymentStatus;
+  gatewayValId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TargetProfilePlatform = SocialPlatform | "instagram";
+
+export interface SavedTargetProfile {
+  id: string;
+  userId: string;
+  name: string;
+  platform: TargetProfilePlatform;
+  profileUrl: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}

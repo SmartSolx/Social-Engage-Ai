@@ -1,27 +1,36 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Info } from "lucide-react";
+import Link from "next/link";
+import { Check, CreditCard, Info } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
-import type { PlanId, SubscriptionPlan, UsageSummary } from "@/lib/db/types";
+import type { PaymentTransaction, PlanId, SubscriptionPlan, UsageSummary } from "@/lib/db/types";
 
 export default function SubscriptionPage() {
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [currentPlan, setCurrentPlan] = useState<PlanId>("free");
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<PlanId | null>(null);
   const [message, setMessage] = useState("");
 
   async function loadData() {
-    const res = await fetch("/api/subscription");
-    if (res.ok) {
-      const data = await res.json();
+    const [subRes, txRes] = await Promise.all([
+      fetch("/api/subscription"),
+      fetch("/api/checkout/status"),
+    ]);
+    if (subRes.ok) {
+      const data = await subRes.json();
       if (data.ok) {
         setPlans(data.plans || []);
         setCurrentPlan(data.subscription?.planId || "free");
         setUsage(data.usage || null);
       }
+    }
+    if (txRes.ok) {
+      const txData = await txRes.json();
+      if (txData.ok) setTransactions(txData.transactions || []);
     }
     setLoading(false);
   }
@@ -124,23 +133,75 @@ export default function SubscriptionPage() {
                   ))}
                 </ul>
 
-                <Button
-                  type="button"
-                  variant={isCurrent ? "secondary" : "primary"}
-                  disabled={isCurrent || updatingId === plan.id}
-                  onClick={() => handleSelectPlan(plan.id)}
-                  className="mt-6 w-full"
-                >
-                  {isCurrent
-                    ? "Current Plan"
-                    : updatingId === plan.id
-                      ? "Updating..."
-                      : `Switch to ${plan.name}`}
-                </Button>
+                {plan.price === 0 || isCurrent ? (
+                  <Button
+                    type="button"
+                    variant={isCurrent ? "secondary" : "primary"}
+                    disabled={isCurrent || updatingId === plan.id}
+                    onClick={() => handleSelectPlan(plan.id)}
+                    className="mt-6 w-full"
+                  >
+                    {isCurrent
+                      ? "Current Plan"
+                      : updatingId === plan.id
+                        ? "Updating..."
+                        : `Switch to ${plan.name}`}
+                  </Button>
+                ) : (
+                  <Link
+                    href={`/dashboard/checkout?plan=${plan.id}`}
+                    className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-violet-500 px-4 py-2.5 text-sm font-medium text-white shadow-lg shadow-indigo-500/20 hover:brightness-110 transition-all"
+                  >
+                    <CreditCard className="h-4 w-4" />
+                    Upgrade to {plan.name} (${plan.price})
+                  </Link>
+                )}
               </Card>
             );
           })}
         </div>
+      )}
+
+      {transactions.length > 0 && (
+        <Card className="space-y-4">
+          <h2 className="text-base font-semibold text-white">Recent Billing Transactions</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-slate-400">
+                  <th className="py-2 pr-4">Transaction ID</th>
+                  <th className="py-2 pr-4">Plan</th>
+                  <th className="py-2 pr-4">Method</th>
+                  <th className="py-2 pr-4">Amount</th>
+                  <th className="py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 text-slate-300">
+                {transactions.map((tx) => (
+                  <tr key={tx.id}>
+                    <td className="py-2.5 pr-4 font-mono text-slate-400">{tx.tranId}</td>
+                    <td className="py-2.5 pr-4 capitalize">{tx.planId}</td>
+                    <td className="py-2.5 pr-4 uppercase font-mono">{tx.paymentMethod}</td>
+                    <td className="py-2.5 pr-4 font-mono">${tx.amount} {tx.currency}</td>
+                    <td className="py-2.5">
+                      <Badge
+                        variant={
+                          tx.status === "paid"
+                            ? "emerald"
+                            : tx.status === "pending"
+                              ? "amber"
+                              : "rose"
+                        }
+                      >
+                        {tx.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
     </div>
   );

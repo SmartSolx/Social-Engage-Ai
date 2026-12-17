@@ -194,3 +194,41 @@ CREATE INDEX IF NOT EXISTS idx_oauth_identities_user_id ON public.oauth_identiti
 ALTER TABLE public.oauth_identities ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "oauth_identities_select_own" ON public.oauth_identities FOR SELECT USING (auth.uid() = user_id);
 CREATE POLICY "oauth_identities_delete_own" ON public.oauth_identities FOR DELETE USING (auth.uid() = user_id);
+
+-- 10. Payment Transactions (Checkout & Webhook Verification)
+CREATE TABLE IF NOT EXISTS public.payment_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tran_id TEXT NOT NULL UNIQUE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  plan_id TEXT NOT NULL REFERENCES public.subscription_plans(id),
+  amount NUMERIC(10, 2) NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'USD',
+  payment_method TEXT NOT NULL CHECK (payment_method IN ('visa', 'mastercard', 'bkash', 'nagad', 'rocket')),
+  gateway TEXT NOT NULL CHECK (gateway IN ('sslcommerz', 'stripe', 'sandbox')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed', 'canceled')),
+  gateway_val_id TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_user ON public.payment_transactions(user_id, created_at DESC);
+
+ALTER TABLE public.payment_transactions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "payment_tx_select_own" ON public.payment_transactions FOR SELECT USING (auth.uid() = user_id);
+
+-- 11. Saved Target Profiles (Max 50 per user enforced in API/service layer)
+CREATE TABLE IF NOT EXISTS public.saved_profiles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  platform TEXT NOT NULL CHECK (platform IN ('linkedin', 'facebook', 'x', 'instagram')),
+  profile_url TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_profiles_user ON public.saved_profiles(user_id, created_at DESC);
+
+ALTER TABLE public.saved_profiles ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "saved_profiles_all_own" ON public.saved_profiles FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);

@@ -63,12 +63,14 @@ function XIcon() {
 
 const PROVIDER_CONFIG: Array<{
   id: OAuthProviderId;
+  name: string;
   label: string;
   icon: () => React.ReactNode;
   buttonClass: string;
 }> = [
   {
     id: "google",
+    name: "Google",
     label: "Continue with Google",
     icon: GoogleIcon,
     buttonClass:
@@ -76,6 +78,7 @@ const PROVIDER_CONFIG: Array<{
   },
   {
     id: "linkedin",
+    name: "LinkedIn",
     label: "Continue with LinkedIn",
     icon: LinkedInIcon,
     buttonClass:
@@ -83,6 +86,7 @@ const PROVIDER_CONFIG: Array<{
   },
   {
     id: "facebook",
+    name: "Facebook",
     label: "Continue with Facebook",
     icon: FacebookIcon,
     buttonClass:
@@ -90,6 +94,7 @@ const PROVIDER_CONFIG: Array<{
   },
   {
     id: "x",
+    name: "X",
     label: "Continue with X",
     icon: XIcon,
     buttonClass:
@@ -174,36 +179,42 @@ export function SocialAuthCard({
         )}
 
         <div className="space-y-3">
-          {PROVIDER_CONFIG.map((item) => {
-            const Icon = item.icon;
-            const isLoading = loadingProvider === item.id;
-            const status = statuses[item.id];
-            const isUnconfigured = status ? !status.configured : false;
+          <div className="flex items-center gap-3">
+            <span className="h-px flex-1 bg-white/10" />
+            <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
+              Continue with
+            </span>
+            <span className="h-px flex-1 bg-white/10" />
+          </div>
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={loadingProvider !== null}
-                onClick={() => handleProviderClick(item.id)}
-                className={`w-full flex items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold transition-all duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${item.buttonClass}`}
-              >
-                <span className="flex items-center gap-3">
-                  {isLoading ? (
-                    <Loader2 className="h-5 w-5 animate-spin shrink-0" />
-                  ) : (
-                    <Icon />
+          <div className="grid grid-cols-4 gap-3">
+            {PROVIDER_CONFIG.map((item) => {
+              const Icon = item.icon;
+              const isLoading = loadingProvider === item.id;
+              const status = statuses[item.id];
+              const isUnconfigured = status ? !status.configured : false;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={loadingProvider !== null}
+                  onClick={() => handleProviderClick(item.id)}
+                  aria-label={item.label}
+                  title={isUnconfigured ? `${item.label} (Setup needed)` : item.label}
+                  className={`relative flex h-13 items-center justify-center rounded-xl transition-all duration-150 hover:-translate-y-0.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${item.buttonClass}`}
+                >
+                  {isLoading ? <Loader2 className="h-5 w-5 animate-spin shrink-0" /> : <Icon />}
+                  {isUnconfigured && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-[#070b1a]"
+                    />
                   )}
-                  <span>{isLoading ? "Redirecting..." : item.label}</span>
-                </span>
-                {isUnconfigured && (
-                  <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-medium opacity-80">
-                    Setup needed
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center gap-2.5 text-[11px] text-slate-400">

@@ -110,7 +110,7 @@
     }
   }
 
-  function attachToEditor(editor) {
+  function attachToEditor(editor, modeType = "comment") {
     if (!activeAdapter || !isEnabled) return;
 
     const existingHost = activeTriggers.get(editor);
@@ -121,13 +121,18 @@
 
     const layer = ensureOverlayLayer();
     const triggerHost = root.ui.createTriggerButton((hostEl) => {
-      const context = activeAdapter.extractContext(editor);
+      const isInbox = modeType === "inbox";
+      const context =
+        isInbox && typeof activeAdapter.extractInboxContext === "function"
+          ? activeAdapter.extractInboxContext(editor)
+          : activeAdapter.extractContext(editor);
       popover.open({
         anchorEl: hostEl,
         context,
+        modeType,
         onSelectTone: (toneId) =>
           chrome.runtime.sendMessage({
-            action: "GENERATE_COMMENT",
+            action: isInbox ? "GENERATE_INBOX_REPLY" : "GENERATE_COMMENT",
             context,
             toneId,
           }),
@@ -149,9 +154,16 @@
     scanScheduled = false;
     if (!activeAdapter || !isEnabled) return;
 
-    const editors = activeAdapter.findCommentEditors(document);
-    for (const editor of editors) {
-      attachToEditor(editor);
+    const commentEditors = activeAdapter.findCommentEditors(document);
+    for (const editor of commentEditors) {
+      attachToEditor(editor, "comment");
+    }
+
+    if (typeof activeAdapter.findInboxEditors === "function") {
+      const inboxEditors = activeAdapter.findInboxEditors(document);
+      for (const editor of inboxEditors) {
+        attachToEditor(editor, "inbox");
+      }
     }
     repositionAll();
   }

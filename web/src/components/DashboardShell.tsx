@@ -16,6 +16,7 @@ import {
   Shield,
   Sparkles,
   UserPen,
+  Users,
   X,
 } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -38,7 +39,8 @@ interface DashboardShellProps {
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/dashboard/studio", label: "AI Comment Studio", icon: MessageSquarePlus },
+  { href: "/dashboard/studio", label: "AI Engagement Studio", icon: MessageSquarePlus },
+  { href: "/dashboard/targets", label: "Target Profiles", icon: Users },
   { href: "/dashboard/persona", label: "Writing Persona", icon: UserPen },
   { href: "/dashboard/platforms", label: "Social Platforms", icon: Share2 },
   { href: "/dashboard/tools", label: "AI Tools", icon: Sparkles },

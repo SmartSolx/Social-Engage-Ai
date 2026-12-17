@@ -728,6 +728,131 @@ async function handleGenerateComment({ context, toneId }) {
   };
 }
 
+function buildSmartFallbackInboxReply(context, toneId) {
+  const firstName = context.author ? context.author.trim().split(/\s+/)[0] : "";
+  const greeting = firstName && /^[A-Za-z]{2,20}$/.test(firstName) ? `Hi ${firstName}, ` : "Hi, ";
+  const variants = {
+    friendly: `${greeting}thanks for reaching out! Really appreciate your note. Happy to connect—what works best for you as a next step?`,
+    concise: `${greeting}thanks for your message. Sounds good—let me know your preferred time and we can take it from there.`,
+    follow_up: `${greeting}just circling back on your note—happy to share more details or jump on a quick call if that helps move things forward.`,
+    decline: `${greeting}thank you for reaching out. My schedule is full right now so I'll have to pass, but I appreciate the message!`,
+    professional: `${greeting}thank you for the message. I'd be glad to explore this further—could you share a few more details on your timeline and goals?`,
+  };
+  return variants[toneId] || variants.professional;
+}
+
+async function handleGenerateInboxReply({ context, toneId }) {
+  const incomingMessage = (context?.incomingMessage || context?.postText || "").trim();
+  if (!incomingMessage) {
+    throw new Error("Could not read message text from this inbox thread. Try scrolling into view.");
+  }
+
+  const settings = await getSettings();
+
+  if (settings.saasToken) {
+    const baseUrl = (settings.saasUrl || "http://localhost:3000").replace(/\/+$/, "");
+    const res = await fetchWithTimeout(`${baseUrl}/api/extension/inbox-reply`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${settings.saasToken}`,
+      },
+      body: JSON.stringify({
+        platform: context.platform || "linkedin",
+        tone: toneId || "professional",
+        senderName: context.author || "",
+        incomingMessage,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      await chrome.storage.local.set({ saasToken: "", saasUser: null, saasUsage: null });
+      throw new Error("Social Engage AI session expired. Please reconnect in the extension popup.");
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Cloud reply generation failed (${res.status}).`);
+    }
+
+    if (data.usage) {
+      await chrome.storage.local.set({ saasUsage: data.usage });
+    }
+
+    return {
+      ok: true,
+      comment: data.reply,
+      mode: data.mode || "live",
+      provider: data.provider || "saas",
+      model: data.model || "",
+      usage: data.usage || null,
+    };
+  }
+
+  const apiKey = (settings.apiKey || "").trim();
+  if (!apiKey) {
+    return {
+      ok: true,
+      comment: buildSmartFallbackInboxReply(context, toneId),
+      mode: "demo",
+      provider: "demo",
+    };
+  }
+
+  const provider = settings.provider || "groq";
+  const model = (settings.model || "").trim() || DEFAULT_MODELS[provider] || DEFAULT_MODELS.groq;
+  const systemPrompt = [
+    `You are writing a direct inbox message reply on ${formatPlatformName(context.platform)}.`,
+    settings.persona?.trim()
+      ? `Adopt this sender voice: ${settings.persona.trim()}.`
+      : "Write as a clear, respectful, human professional.",
+    "RULES: Keep the reply natural, direct, and ready to send (2-4 sentences max). No generic robotic filler, no hashtags, and no surrounding quotation marks.",
+  ].join("\n");
+
+  const userPrompt = [
+    context.author ? `Sender: ${context.author}` : null,
+    `Reply Tone: ${toneId || "professional"}`,
+    "",
+    "--- INCOMING MESSAGE ---",
+    incomingMessage.slice(0, 2500),
+    "",
+    "Output ONLY the final ready-to-send reply.",
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
+
+  let comment = "";
+  let usedModel = model;
+
+  if (provider === "gemini") {
+    const res = await callGemini({ apiKey, model, systemPrompt, userPrompt });
+    comment = res.text;
+    usedModel = res.usedModel;
+  } else if (provider === "openrouter") {
+    const res = await callOpenRouter({ apiKey, model, systemPrompt, userPrompt });
+    comment = res.text;
+    usedModel = res.usedModel;
+  } else if (provider === "cloudflare") {
+    comment = await callCloudflare({
+      accountId: (settings.cloudflareAccountId || "").trim(),
+      email: (settings.cloudflareEmail || "").trim(),
+      apiKey,
+      model,
+      systemPrompt,
+      userPrompt,
+    });
+  } else if (provider === "custom") {
+    const endpoint = (settings.customEndpoint || "").trim();
+    if (!endpoint) throw new Error("Please enter a Custom Endpoint URL in the extension popup.");
+    comment = await requestOpenAIChat({ endpoint, apiKey, model, systemPrompt, userPrompt, maxTokens: 350 });
+  } else {
+    const res = await callGroq({ apiKey, model, systemPrompt, userPrompt });
+    comment = res.text;
+    usedModel = res.usedModel;
+  }
+
+  return { ok: true, comment, mode: "live", provider, model: usedModel };
+}
+
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (!request || !request.action) return false;
 
@@ -738,6 +863,18 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         sendResponse(result);
       } catch (err) {
         sendResponse({ ok: false, error: err.message || "Generation failed." });
+      }
+    })();
+    return true;
+  }
+
+  if (request.action === "GENERATE_INBOX_REPLY") {
+    (async () => {
+      try {
+        const result = await handleGenerateInboxReply(request);
+        sendResponse(result);
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message || "Inbox reply generation failed." });
       }
     })();
     return true;

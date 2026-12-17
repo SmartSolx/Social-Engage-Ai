@@ -245,13 +245,63 @@
     return true;
   }
 
+  const INBOX_EDITOR_SELECTORS = [
+    '.msg-form__contenteditable[contenteditable="true"]',
+    '[data-test-id="msg-form"] [contenteditable="true"]',
+    '.msg-form__msg-content-container [contenteditable="true"]',
+  ];
+
+  function findInboxEditors(scope = document) {
+    const found = new Set();
+    for (const selector of INBOX_EDITOR_SELECTORS) {
+      scope.querySelectorAll(selector).forEach((el) => {
+        if (isElementVisible(el)) found.add(el);
+      });
+    }
+    return [...found];
+  }
+
+  function extractInboxContext(editor) {
+    const thread =
+      editor.closest(".msg-convo-wrapper, .msg-overlay-conversation-bubble, [data-test-id='msg-thread']") ||
+      editor.closest("section, main, [role='dialog']") ||
+      document;
+
+    const senderName = findFirstText(thread, [
+      ".msg-entity-lockup__entity-title",
+      ".msg-overlay-bubble-header__title",
+      ".msg-thread__link-to-profile",
+      "h2",
+    ]);
+
+    const msgNodes = [
+      ...thread.querySelectorAll(".msg-s-event-listitem__body, .msg-s-message-group__messages p"),
+    ];
+    const recentTexts = msgNodes
+      .slice(-4)
+      .map((n) => normalizeText(n.innerText || n.textContent))
+      .filter(Boolean);
+
+    const incomingMessage = recentTexts.join("\n").slice(0, 2500);
+
+    return {
+      platform: "linkedin",
+      author: senderName,
+      incomingMessage,
+      postText: incomingMessage,
+      pageUrl: window.location.href,
+    };
+  }
+
   root.platforms = root.platforms || {};
   root.platforms.linkedin = {
     id: "linkedin",
     matchesHost: (hostname) => /(^|\.)linkedin\.com$/i.test(hostname),
     findCommentEditors,
+    findInboxEditors,
     findAnchorContainer,
     extractContext,
+    extractInboxContext,
     insertComment,
   };
 })();

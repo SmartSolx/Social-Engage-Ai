@@ -223,12 +223,53 @@
     return true;
   }
 
+  const INBOX_EDITOR_SELECTOR =
+    '[data-testid="dmComposerTextInput"][contenteditable="true"], [data-testid="dmComposerTextInput"] [contenteditable="true"], [data-testid="DMDrawer"] [role="textbox"][contenteditable="true"]';
+
+  function findInboxEditors(scope = document) {
+    const found = new Set();
+    scope.querySelectorAll(INBOX_EDITOR_SELECTOR).forEach((el) => {
+      found.add(el);
+    });
+    return [...found];
+  }
+
+  function extractInboxContext(editor) {
+    const thread =
+      editor.closest('[data-testid="DMDrawer"], [data-testid="DmActivityViewport"], section, main') ||
+      document;
+
+    let senderName = "";
+    const nameEl = thread.querySelector('[data-testid="User-Name"], h2 span');
+    if (nameEl) {
+      senderName = normalizeText(nameEl.innerText || nameEl.textContent);
+    }
+
+    const msgNodes = [...thread.querySelectorAll('[data-testid="messageEntry"]')];
+    const recentTexts = msgNodes
+      .slice(-4)
+      .map((n) => normalizeText(n.innerText || n.textContent))
+      .filter(Boolean);
+
+    const incomingMessage = recentTexts.join("\n").slice(0, 2500);
+
+    return {
+      platform: "x",
+      author: senderName,
+      incomingMessage,
+      postText: incomingMessage,
+      pageUrl: window.location.href,
+    };
+  }
+
   root.platforms = root.platforms || {};
   root.platforms.x = {
     id: "x",
     matchesHost: (hostname) => /(^|\.)(x|twitter)\.com$/i.test(hostname),
     findCommentEditors,
+    findInboxEditors,
     extractContext,
+    extractInboxContext,
     insertComment,
   };
 })();

@@ -517,36 +517,23 @@ export function resolveServerEnvApiKey(provider: AIProviderId): string {
   }
 }
 
-export async function generateCommentWithProvider(params: {
+async function executeProviderPrompt(params: {
   credentials: ProviderCredentials;
-  context: CommentContextInput;
-  toneId: ToneId;
-  persona?: PersonaPromptInput | null;
-}): Promise<GenerateCommentResult> {
-  const { credentials, context, toneId, persona } = params;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<{ text: string; provider: string; model: string }> {
+  const { credentials, systemPrompt, userPrompt } = params;
   const apiKey = credentials.apiKey.trim();
-
-  if (!apiKey) {
-    return {
-      comment: buildSmartFallbackComment(context, toneId),
-      mode: "demo",
-      provider: "demo",
-      model: "demo-preview",
-    };
-  }
-
   const provider = credentials.provider || "groq";
   const model = credentials.model?.trim() || DEFAULT_MODELS[provider] || DEFAULT_MODELS.groq;
-  const systemPrompt = buildSystemPrompt(persona, context.platform);
-  const userPrompt = buildUserPrompt(context, toneId);
 
   if (provider === "gemini") {
     const res = await callGemini(apiKey, model, systemPrompt, userPrompt);
-    return { comment: res.text, mode: "live", provider, model: res.usedModel };
+    return { text: res.text, provider, model: res.usedModel };
   }
   if (provider === "openrouter") {
     const res = await callOpenRouter(apiKey, model, systemPrompt, userPrompt);
-    return { comment: res.text, mode: "live", provider, model: res.usedModel };
+    return { text: res.text, provider, model: res.usedModel };
   }
   if (provider === "cloudflare") {
     const res = await callCloudflare({
@@ -557,7 +544,7 @@ export async function generateCommentWithProvider(params: {
       systemPrompt,
       userPrompt,
     });
-    return { comment: res.text, mode: "live", provider, model: res.usedModel };
+    return { text: res.text, provider, model: res.usedModel };
   }
   if (provider === "custom") {
     const endpoint = (credentials.customEndpoint || process.env.CUSTOM_AI_ENDPOINT || "").trim();
@@ -572,9 +559,107 @@ export async function generateCommentWithProvider(params: {
       userPrompt,
       maxTokens: 350,
     });
-    return { comment: text, mode: "live", provider, model };
+    return { text, provider, model };
   }
 
   const res = await callGroq(apiKey, model, systemPrompt, userPrompt);
-  return { comment: res.text, mode: "live", provider: "groq", model: res.usedModel };
+  return { text: res.text, provider: "groq", model: res.usedModel };
+}
+
+export async function generateCommentWithProvider(params: {
+  credentials: ProviderCredentials;
+  context: CommentContextInput;
+  toneId: ToneId;
+  persona?: PersonaPromptInput | null;
+}): Promise<GenerateCommentResult> {
+  const { credentials, context, toneId, persona } = params;
+  if (!credentials.apiKey.trim()) {
+    return {
+      comment: buildSmartFallbackComment(context, toneId),
+      mode: "demo",
+      provider: "demo",
+      model: "demo-preview",
+    };
+  }
+
+  const systemPrompt = buildSystemPrompt(persona, context.platform);
+  const userPrompt = buildUserPrompt(context, toneId);
+  const res = await executeProviderPrompt({ credentials, systemPrompt, userPrompt });
+  return { comment: res.text, mode: "live", provider: res.provider, model: res.model };
+}
+
+export type InboxReplyTone = "professional" | "friendly" | "concise" | "follow_up" | "decline";
+
+function buildSmartFallbackInboxReply(params: {
+  incomingMessage: string;
+  senderName?: string;
+  tone: InboxReplyTone;
+}): string {
+  const firstName = params.senderName ? params.senderName.trim().split(/\s+/)[0] : "";
+  const greeting = firstName ? `Hi ${firstName}, ` : "Hi, ";
+  const snippet = params.incomingMessage.replace(/\s+/g, " ").trim().slice(0, 80);
+
+  switch (params.tone) {
+    case "friendly":
+      return `${greeting}thanks so much for reaching out! Really appreciate your note${snippet ? ` about "${snippet}..."` : ""}. Happy to connect—what works best for you as a next step?`;
+    case "concise":
+      return `${greeting}thanks for your message. Sounds good—let me know your preferred time and we can take it from there.`;
+    case "follow_up":
+      return `${greeting}just circling back on your note—happy to share more details or jump on a quick call if that helps move things forward.`;
+    case "decline":
+      return `${greeting}thank you for reaching out and thinking of me. My schedule is full right now so I'll have to pass, but I appreciate the message and wish you the best with it.`;
+    default:
+      return `${greeting}thank you for the message. I'd be glad to explore this further—could you share a few more details on your timeline and goals?`;
+  }
+}
+
+export async function generateInboxReplyWithProvider(params: {
+  credentials: ProviderCredentials;
+  platform: CommentContextInput["platform"];
+  incomingMessage: string;
+  senderName?: string;
+  contextNotes?: string;
+  tone: InboxReplyTone;
+  persona?: PersonaPromptInput | null;
+}): Promise<GenerateCommentResult> {
+  const { credentials, platform, incomingMessage, senderName, contextNotes, tone, persona } = params;
+  if (!credentials.apiKey.trim()) {
+    return {
+      comment: buildSmartFallbackInboxReply({ incomingMessage, senderName, tone }),
+      mode: "demo",
+      provider: "demo",
+      model: "demo-preview",
+    };
+  }
+
+  const personaSegments = [
+    persona?.professionalBackground?.trim(),
+    persona?.industry?.trim(),
+    persona?.writingStyle?.trim(),
+    persona?.customInstructions?.trim(),
+  ].filter(Boolean);
+
+  const systemPrompt = [
+    `You are writing a direct inbox message reply on ${platform === "x" ? "X (Twitter)" : platform === "facebook" ? "Facebook" : "LinkedIn"}.`,
+    personaSegments.length > 0
+      ? `Adopt this sender voice: ${personaSegments.join(" | ")}.`
+      : "Write as a clear, respectful, human professional.",
+    "RULES: Keep the reply natural, direct, and ready to send (2–4 sentences max). No generic robotic filler, no hashtags, and no surrounding quotation marks.",
+  ].join("\n");
+
+  const userPrompt = [
+    senderName ? `Sender: ${senderName}` : null,
+    `Reply Tone: ${tone}`,
+    contextNotes ? `Context / Goal: ${contextNotes}` : null,
+    "",
+    "--- INCOMING MESSAGE ---",
+    incomingMessage.trim().slice(0, 2500),
+    "",
+    "Output ONLY the final ready-to-send reply.",
+  ]
+    .filter((l): l is string => l !== null)
+    .join("\n");
+
+  const res = await executeProviderPrompt({ credentials, systemPrompt, userPrompt });
+  return { comment: res.text, mode: "live", provider: res.provider, model: res.model };
 }

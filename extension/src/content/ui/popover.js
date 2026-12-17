@@ -85,6 +85,7 @@
       this.shadow = null;
       this.state = {
         isOpen: false,
+        modeType: "comment",
         anchorEl: null,
         context: null,
         selectedTone: null,
@@ -331,7 +332,7 @@
             <div class="se-context-author" data-role="ctx-author">Reading post...</div>
             <div class="se-context-snippet" data-role="ctx-snippet"></div>
           </div>
-          <div class="se-section-label">Choose Comment Tone</div>
+          <div class="se-section-label" data-role="section-label">Choose Comment Tone</div>
           <div class="se-tones" data-role="tones"></div>
           <div class="se-loading" data-role="loading">
             <span class="se-spinner"></span>
@@ -356,7 +357,11 @@
 
     renderToneButtons() {
       const container = this.shadow.querySelector('[data-role="tones"]');
-      const buttons = root.TONES.map((tone) => {
+      const tones =
+        this.state.modeType === "inbox" && Array.isArray(root.INBOX_TONES)
+          ? root.INBOX_TONES
+          : root.TONES;
+      const buttons = tones.map((tone) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "se-tone-btn";
@@ -450,11 +455,12 @@
       this.positionCard();
     }
 
-    open({ anchorEl, context, onSelectTone, onInsert }) {
+    open({ anchorEl, context, modeType = "comment", onSelectTone, onInsert }) {
       this.ensureMounted();
 
       this.state = {
         isOpen: true,
+        modeType,
         anchorEl,
         context,
         selectedTone: null,
@@ -466,6 +472,7 @@
         onInsert,
       };
 
+      this.renderToneButtons();
       this.syncUI();
       const card = this.shadow.querySelector(".se-card");
       if (typeof card?.showPopover === "function") {
@@ -537,6 +544,8 @@
       if (!this.shadow) return;
       const card = this.shadow.querySelector(".se-card");
       const modePill = this.shadow.querySelector('[data-role="mode-pill"]');
+      const sectionLabel = this.shadow.querySelector('[data-role="section-label"]');
+      const insertBtn = this.shadow.querySelector('[data-role="insert"]');
       const ctxAuthor = this.shadow.querySelector('[data-role="ctx-author"]');
       const ctxSnippet = this.shadow.querySelector('[data-role="ctx-snippet"]');
       const loadingEl = this.shadow.querySelector('[data-role="loading"]');
@@ -546,11 +555,25 @@
 
       card.classList.toggle("is-open", this.state.isOpen);
 
+      const isInbox = this.state.modeType === "inbox";
+      if (sectionLabel) {
+        sectionLabel.textContent = isInbox ? "Choose Reply Tone" : "Choose Comment Tone";
+      }
+      if (insertBtn) {
+        insertBtn.textContent = isInbox ? "Insert Reply" : "Insert Comment";
+      }
+
       const ctx = this.state.context;
       if (ctx) {
-        const prefix = ctx.replyToAuthor ? `Replying to ${ctx.replyToAuthor} on ` : "Post by ";
-        ctxAuthor.textContent = ctx.author ? `${prefix}${ctx.author}` : "Detected Post Context";
-        ctxSnippet.textContent = ctx.postText || "No post text detected yet—scroll post into view.";
+        if (isInbox) {
+          ctxAuthor.textContent = ctx.author ? `Message from ${ctx.author}` : "Detected Inbox Thread";
+          ctxSnippet.textContent =
+            ctx.incomingMessage || ctx.postText || "No message text detected—scroll thread into view.";
+        } else {
+          const prefix = ctx.replyToAuthor ? `Replying to ${ctx.replyToAuthor} on ` : "Post by ";
+          ctxAuthor.textContent = ctx.author ? `${prefix}${ctx.author}` : "Detected Post Context";
+          ctxSnippet.textContent = ctx.postText || "No post text detected yet—scroll post into view.";
+        }
       }
 
       this.shadow.querySelectorAll(".se-tone-btn").forEach((btn) => {

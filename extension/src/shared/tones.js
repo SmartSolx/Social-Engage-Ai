@@ -55,4 +55,37 @@
   root.getToneById = function getToneById(toneId) {
     return root.TONES.find((t) => t.id === toneId) || root.TONES[0];
   };
+
+  root.INBOX_TONES = [
+    {
+      id: "professional",
+      label: "Professional",
+      hint: "Clear, polished business reply",
+      emoji: "💼",
+    },
+    {
+      id: "friendly",
+      label: "Friendly",
+      hint: "Warm and approachable",
+      emoji: "👋",
+    },
+    {
+      id: "concise",
+      label: "Concise",
+      hint: "Short, direct 1–2 liner",
+      emoji: "⚡",
+    },
+    {
+      id: "follow_up",
+      label: "Follow-Up",
+      hint: "Move the conversation forward",
+      emoji: "📌",
+    },
+    {
+      id: "decline",
+      label: "Polite Decline",
+      hint: "Graciously pass on an offer",
+      emoji: "🙏",
+    },
+  ];
 })();
