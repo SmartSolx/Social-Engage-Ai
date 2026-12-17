@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { hashPassword } from "@/lib/crypto";
 import type {
   AIGeneration,
   ExtensionDevice,
   ExtensionPairingSession,
+  OAuthIdentity,
+  OAuthProviderId,
   PlanId,
   Profile,
   SubscriptionPlan,
@@ -17,27 +18,9 @@ import type {
 } from "@/lib/db/types";
 import type { SocialPlatform, ToneId } from "@/lib/tones";
 
-interface PasswordResetEntry {
-  email: string;
-  code: string;
-  expiresAt: string;
-}
-
-export interface OtpChallengeEntry {
-  id: string;
-  email: string;
-  purpose: "login" | "signup";
-  codeHash: string;
-  attempts: number;
-  maxAttempts: number;
-  pendingFullName?: string;
-  pendingPasswordHash?: string;
-  expiresAt: string;
-  createdAt: string;
-}
-
 interface DatabaseSchema {
   profiles: Profile[];
+  oauthIdentities: OAuthIdentity[];
   writingPersonas: WritingPersona[];
   userSettings: UserSettings[];
   subscriptionPlans: SubscriptionPlan[];
@@ -46,8 +29,6 @@ interface DatabaseSchema {
   usageRecords: UsageRecord[];
   extensionDevices: ExtensionDevice[];
   pairingSessions: ExtensionPairingSession[];
-  passwordResets: PasswordResetEntry[];
-  otpChallenges: OtpChallengeEntry[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -120,6 +101,7 @@ export function getCurrentPeriod(): string {
 function createInitialDb(): DatabaseSchema {
   return {
     profiles: [],
+    oauthIdentities: [],
     writingPersonas: [],
     userSettings: [],
     subscriptionPlans: DEFAULT_PLANS,
@@ -128,8 +110,6 @@ function createInitialDb(): DatabaseSchema {
     usageRecords: [],
     extensionDevices: [],
     pairingSessions: [],
-    passwordResets: [],
-    otpChallenges: [],
   };
 }
 
@@ -147,6 +127,7 @@ function readDb(): DatabaseSchema {
     const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
     return {
       profiles: parsed.profiles || [],
+      oauthIdentities: parsed.oauthIdentities || [],
       writingPersonas: parsed.writingPersonas || [],
       userSettings: parsed.userSettings || [],
       subscriptionPlans:
@@ -158,8 +139,6 @@ function readDb(): DatabaseSchema {
       usageRecords: parsed.usageRecords || [],
       extensionDevices: parsed.extensionDevices || [],
       pairingSessions: parsed.pairingSessions || [],
-      passwordResets: parsed.passwordResets || [],
-      otpChallenges: parsed.otpChallenges || [],
     };
   } catch {
     const fallback = createInitialDb();
@@ -188,104 +167,244 @@ export function findProfileById(id: string): Profile | null {
   return db.profiles.find((p) => p.id === id) || null;
 }
 
-export function createUserAccount(params: {
-  email: string;
-  password: string;
-  fullName: string;
-  role?: "user" | "admin";
-}): Profile {
-  return createUserAccountWithHash({
-    email: params.email,
-    passwordHash: hashPassword(params.password),
-    fullName: params.fullName,
-    role: params.role,
-  });
-}
-
-export function createUserAccountWithHash(params: {
-  email: string;
-  passwordHash: string;
-  fullName: string;
-  role?: "user" | "admin";
-}): Profile {
-  const db = readDb();
-  const normalizedEmail = params.email.trim().toLowerCase();
-  if (db.profiles.some((p) => p.email.toLowerCase() === normalizedEmail)) {
-    throw new Error("An account with this email already exists.");
+function ensureUserDefaults(db: DatabaseSchema, userId: string, now: string) {
+  if (!db.writingPersonas.some((p) => p.userId === userId)) {
+    db.writingPersonas.push({
+      id: crypto.randomUUID(),
+      userId,
+      personaName: "Default Professional Voice",
+      professionalBackground: "",
+      industry: "",
+      writingStyle: "Practical, conversational, peer-to-peer",
+      preferredTone: "insightful",
+      audience: "Professionals and builders",
+      brandPositioning: "",
+      customInstructions: "",
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
+  if (!db.userSettings.some((s) => s.userId === userId)) {
+    db.userSettings.push({
+      id: crypto.randomUUID(),
+      userId,
+      preferredProvider: "groq",
+      preferredModel: "",
+      encryptedApiKey: "",
+      apiKeyHint: "",
+      cloudflareAccountId: "",
+      cloudflareEmail: "",
+      customEndpoint: "",
+      enabledLinkedIn: true,
+      enabledFacebook: true,
+      enabledX: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  if (!db.userSubscriptions.some((s) => s.userId === userId)) {
+    db.userSubscriptions.push({
+      id: crypto.randomUUID(),
+      userId,
+      planId: "free",
+      status: "active",
+      startedAt: now,
+      expiresAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+}
+
+export function resolveOAuthUser(params: {
+  provider: OAuthProviderId;
+  providerUserId: string;
+  email?: string;
+  emailVerified?: boolean;
+  fullName?: string;
+  avatarUrl?: string;
+  username?: string;
+  linkToUserId?: string;
+}): { ok: true; profile: Profile; isNewUser: boolean } | { ok: false; error: string } {
+  const db = readDb();
   const now = new Date().toISOString();
+  const normalizedEmail = (params.email || "").trim().toLowerCase();
+
+  const existingIdentityIdx = db.oauthIdentities.findIndex(
+    (i) => i.provider === params.provider && i.providerUserId === params.providerUserId
+  );
+
+  // Case 1: Explicit account linking while already logged in
+  if (params.linkToUserId) {
+    const targetProfileIdx = db.profiles.findIndex((p) => p.id === params.linkToUserId);
+    if (targetProfileIdx === -1) {
+      return { ok: false, error: "Target user account not found." };
+    }
+    if (existingIdentityIdx !== -1) {
+      const existingOwner = db.oauthIdentities[existingIdentityIdx].userId;
+      if (existingOwner !== params.linkToUserId) {
+        return {
+          ok: false,
+          error: `This ${params.provider} account is already linked to another Social Engage AI user.`,
+        };
+      }
+      db.oauthIdentities[existingIdentityIdx] = {
+        ...db.oauthIdentities[existingIdentityIdx],
+        email: normalizedEmail || db.oauthIdentities[existingIdentityIdx].email,
+        emailVerified: Boolean(params.emailVerified),
+        displayName: params.fullName || db.oauthIdentities[existingIdentityIdx].displayName,
+        avatarUrl: params.avatarUrl || db.oauthIdentities[existingIdentityIdx].avatarUrl,
+        username: params.username || db.oauthIdentities[existingIdentityIdx].username,
+        lastLoginAt: now,
+      };
+    } else {
+      db.oauthIdentities.push({
+        id: crypto.randomUUID(),
+        userId: params.linkToUserId,
+        provider: params.provider,
+        providerUserId: params.providerUserId,
+        email: normalizedEmail,
+        emailVerified: Boolean(params.emailVerified),
+        displayName: params.fullName || "",
+        avatarUrl: params.avatarUrl || "",
+        username: params.username,
+        lastLoginAt: now,
+        createdAt: now,
+      });
+    }
+    writeDb(db);
+    return { ok: true, profile: db.profiles[targetProfileIdx], isNewUser: false };
+  }
+
+  // Case 2: Returning user matched by verified (provider, providerUserId)
+  if (existingIdentityIdx !== -1) {
+    const identity = db.oauthIdentities[existingIdentityIdx];
+    const profileIdx = db.profiles.findIndex((p) => p.id === identity.userId);
+    if (profileIdx !== -1) {
+      db.oauthIdentities[existingIdentityIdx] = {
+        ...identity,
+        email: normalizedEmail || identity.email,
+        emailVerified: params.emailVerified ?? identity.emailVerified,
+        displayName: params.fullName || identity.displayName,
+        avatarUrl: params.avatarUrl || identity.avatarUrl,
+        username: params.username || identity.username,
+        lastLoginAt: now,
+      };
+      db.profiles[profileIdx] = {
+        ...db.profiles[profileIdx],
+        fullName: db.profiles[profileIdx].fullName || params.fullName || identity.displayName,
+        avatarUrl: db.profiles[profileIdx].avatarUrl || params.avatarUrl || identity.avatarUrl,
+        email: db.profiles[profileIdx].email || normalizedEmail,
+        updatedAt: now,
+      };
+      ensureUserDefaults(db, db.profiles[profileIdx].id, now);
+      writeDb(db);
+      return { ok: true, profile: db.profiles[profileIdx], isNewUser: false };
+    }
+  }
+
+  // Case 3: Only auto-merge with an existing account if BOTH sides have a verified email
+  if (normalizedEmail && params.emailVerified === true) {
+    const verifiedMatchIdx = db.profiles.findIndex(
+      (p) =>
+        p.email.toLowerCase() === normalizedEmail &&
+        db.oauthIdentities.some((id) => id.userId === p.id && id.emailVerified)
+    );
+    if (verifiedMatchIdx !== -1) {
+      const targetUser = db.profiles[verifiedMatchIdx];
+      db.oauthIdentities.push({
+        id: crypto.randomUUID(),
+        userId: targetUser.id,
+        provider: params.provider,
+        providerUserId: params.providerUserId,
+        email: normalizedEmail,
+        emailVerified: true,
+        displayName: params.fullName || "",
+        avatarUrl: params.avatarUrl || "",
+        username: params.username,
+        lastLoginAt: now,
+        createdAt: now,
+      });
+      ensureUserDefaults(db, targetUser.id, now);
+      writeDb(db);
+      return { ok: true, profile: targetUser, isNewUser: false };
+    }
+  }
+
+  // Case 4: First-time authentication -> create unified account
   const userId = crypto.randomUUID();
-  // First registered user becomes admin automatically unless role explicitly provided,
-  // or if email matches ADMIN_EMAIL env var.
   const isFirstUser = db.profiles.length === 0;
   const isEnvAdmin =
-    process.env.ADMIN_EMAIL &&
-    process.env.ADMIN_EMAIL.trim().toLowerCase() === normalizedEmail;
-  const role = params.role || (isFirstUser || isEnvAdmin ? "admin" : "user");
+    Boolean(normalizedEmail) &&
+    Boolean(process.env.ADMIN_EMAIL) &&
+    process.env.ADMIN_EMAIL!.trim().toLowerCase() === normalizedEmail;
+
+  const fallbackName =
+    params.fullName?.trim() ||
+    (params.username ? `@${params.username}` : "") ||
+    (normalizedEmail ? normalizedEmail.split("@")[0] : "") ||
+    `${params.provider.toUpperCase()} User`;
 
   const profile: Profile = {
     id: userId,
     email: normalizedEmail,
-    passwordHash: params.passwordHash,
-    fullName: params.fullName.trim() || normalizedEmail.split("@")[0],
-    avatarUrl: "",
-    role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const defaultPersona: WritingPersona = {
-    id: crypto.randomUUID(),
-    userId,
-    personaName: "Default Professional Voice",
-    professionalBackground: "",
-    industry: "",
-    writingStyle: "Practical, conversational, peer-to-peer",
-    preferredTone: "insightful",
-    audience: "Professionals and builders",
-    brandPositioning: "",
-    customInstructions: "",
-    isDefault: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const defaultSettings: UserSettings = {
-    id: crypto.randomUUID(),
-    userId,
-    preferredProvider: "groq",
-    preferredModel: "",
-    encryptedApiKey: "",
-    apiKeyHint: "",
-    cloudflareAccountId: "",
-    cloudflareEmail: "",
-    customEndpoint: "",
-    enabledLinkedIn: true,
-    enabledFacebook: true,
-    enabledX: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  const defaultSub: UserSubscription = {
-    id: crypto.randomUUID(),
-    userId,
-    planId: "free",
-    status: "active",
-    startedAt: now,
-    expiresAt: null,
+    fullName: fallbackName,
+    avatarUrl: params.avatarUrl || "",
+    role: isFirstUser || isEnvAdmin ? "admin" : "user",
     createdAt: now,
     updatedAt: now,
   };
 
   db.profiles.push(profile);
-  db.writingPersonas.push(defaultPersona);
-  db.userSettings.push(defaultSettings);
-  db.userSubscriptions.push(defaultSub);
+  db.oauthIdentities.push({
+    id: crypto.randomUUID(),
+    userId,
+    provider: params.provider,
+    providerUserId: params.providerUserId,
+    email: normalizedEmail,
+    emailVerified: Boolean(params.emailVerified),
+    displayName: fallbackName,
+    avatarUrl: params.avatarUrl || "",
+    username: params.username,
+    lastLoginAt: now,
+    createdAt: now,
+  });
+
+  ensureUserDefaults(db, userId, now);
   writeDb(db);
 
-  return profile;
+  return { ok: true, profile, isNewUser: true };
+}
+
+export function listUserOAuthIdentities(userId: string): OAuthIdentity[] {
+  const db = readDb();
+  return db.oauthIdentities.filter((i) => i.userId === userId);
+}
+
+export function unlinkOAuthIdentity(
+  userId: string,
+  provider: OAuthProviderId
+): { ok: boolean; error?: string } {
+  const db = readDb();
+  const userIdentities = db.oauthIdentities.filter((i) => i.userId === userId);
+  if (userIdentities.length <= 1) {
+    return {
+      ok: false,
+      error: "You cannot disconnect your only remaining sign-in provider.",
+    };
+  }
+  const idx = db.oauthIdentities.findIndex(
+    (i) => i.userId === userId && i.provider === provider
+  );
+  if (idx === -1) {
+    return { ok: false, error: "Provider connection not found." };
+  }
+  db.oauthIdentities.splice(idx, 1);
+  writeDb(db);
+  return { ok: true };
 }
 
 export function updateProfile(
@@ -822,231 +941,4 @@ export function setUserRole(userId: string, role: "user" | "admin"): Profile | n
   };
   writeDb(db);
   return db.profiles[idx];
-}
-
-export function createPasswordResetCode(email: string): { code: string; expiresAt: string } | null {
-  const db = readDb();
-  const normalized = email.trim().toLowerCase();
-  const user = db.profiles.find((p) => p.email.toLowerCase() === normalized);
-  if (!user) return null;
-
-  const now = Date.now();
-  const code = String(crypto.randomInt(100000, 999999));
-  const expiresAt = new Date(now + 15 * 60 * 1000).toISOString();
-
-  db.passwordResets = (db.passwordResets || []).filter(
-    (r) => r.email.toLowerCase() !== normalized && new Date(r.expiresAt).getTime() > now
-  );
-  db.passwordResets.push({ email: normalized, code, expiresAt });
-  writeDb(db);
-  return { code, expiresAt };
-}
-
-export function resetPasswordWithCode(
-  email: string,
-  code: string,
-  newPassword: string
-): boolean {
-  const db = readDb();
-  const normalized = email.trim().toLowerCase();
-  const now = Date.now();
-
-  const matchIdx = (db.passwordResets || []).findIndex(
-    (r) =>
-      r.email.toLowerCase() === normalized &&
-      r.code === code.trim() &&
-      new Date(r.expiresAt).getTime() > now
-  );
-  if (matchIdx === -1) return false;
-
-  const userIdx = db.profiles.findIndex((p) => p.email.toLowerCase() === normalized);
-  if (userIdx === -1) return false;
-
-  db.profiles[userIdx] = {
-    ...db.profiles[userIdx],
-    passwordHash: hashPassword(newPassword),
-    updatedAt: new Date(now).toISOString(),
-  };
-  db.passwordResets.splice(matchIdx, 1);
-  writeDb(db);
-  return true;
-}
-
-function hashOtpCode(code: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const digest = crypto.createHmac("sha256", salt).update(code).digest("hex");
-  return `${salt}:${digest}`;
-}
-
-function verifyOtpCodeHash(code: string, stored: string): boolean {
-  const parts = stored.split(":");
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  const actualBuf = Buffer.from(
-    crypto.createHmac("sha256", salt).update(code).digest("hex"),
-    "hex"
-  );
-  const expectedBuf = Buffer.from(expectedHex, "hex");
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
-}
-
-export function createOtpChallenge(params: {
-  email: string;
-  purpose: "login" | "signup";
-  pendingFullName?: string;
-  pendingPasswordHash?: string;
-}): { challengeId: string; code: string; expiresAt: string } {
-  const db = readDb();
-  const normalized = params.email.trim().toLowerCase();
-  const now = Date.now();
-  const code = String(crypto.randomInt(100000, 999999));
-  const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
-  const challengeId = crypto.randomUUID();
-
-  // Remove expired challenges and any prior challenge for same email+purpose
-  db.otpChallenges = (db.otpChallenges || []).filter(
-    (c) =>
-      new Date(c.expiresAt).getTime() > now &&
-      !(c.email.toLowerCase() === normalized && c.purpose === params.purpose)
-  );
-
-  db.otpChallenges.push({
-    id: challengeId,
-    email: normalized,
-    purpose: params.purpose,
-    codeHash: hashOtpCode(code),
-    attempts: 0,
-    maxAttempts: 5,
-    pendingFullName: params.pendingFullName,
-    pendingPasswordHash: params.pendingPasswordHash,
-    expiresAt,
-    createdAt: new Date(now).toISOString(),
-  });
-  writeDb(db);
-  return { challengeId, code, expiresAt };
-}
-
-export function resendOtpChallenge(params: {
-  challengeId: string;
-  email: string;
-  purpose: "login" | "signup";
-}):
-  | { ok: true; code: string; expiresAt: string }
-  | { ok: false; error: string; status: number } {
-  const db = readDb();
-  const normalized = params.email.trim().toLowerCase();
-  const now = Date.now();
-
-  const idx = (db.otpChallenges || []).findIndex(
-    (c) =>
-      c.id === params.challengeId &&
-      c.email.toLowerCase() === normalized &&
-      c.purpose === params.purpose
-  );
-
-  if (idx === -1) {
-    return {
-      ok: false,
-      error: "Verification session expired. Please submit your credentials again.",
-      status: 404,
-    };
-  }
-
-  const existing = db.otpChallenges[idx];
-  const elapsedSeconds = Math.floor((now - new Date(existing.createdAt).getTime()) / 1000);
-  if (elapsedSeconds < 30) {
-    return {
-      ok: false,
-      error: `Please wait ${30 - elapsedSeconds}s before requesting a new code.`,
-      status: 429,
-    };
-  }
-
-  const code = String(crypto.randomInt(100000, 999999));
-  const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
-
-  db.otpChallenges[idx] = {
-    ...existing,
-    codeHash: hashOtpCode(code),
-    attempts: 0,
-    expiresAt,
-    createdAt: new Date(now).toISOString(),
-  };
-  writeDb(db);
-  return { ok: true, code, expiresAt };
-}
-
-export function verifyOtpChallenge(params: {
-  challengeId: string;
-  email: string;
-  purpose: "login" | "signup";
-  code: string;
-}):
-  | { ok: true; challenge: OtpChallengeEntry }
-  | { ok: false; error: string; status: number } {
-  const db = readDb();
-  const normalized = params.email.trim().toLowerCase();
-  const now = Date.now();
-
-  const idx = (db.otpChallenges || []).findIndex(
-    (c) =>
-      c.id === params.challengeId &&
-      c.email.toLowerCase() === normalized &&
-      c.purpose === params.purpose
-  );
-
-  if (idx === -1) {
-    return {
-      ok: false,
-      error: "Verification session not found or expired. Please start again.",
-      status: 404,
-    };
-  }
-
-  const challenge = db.otpChallenges[idx];
-  if (new Date(challenge.expiresAt).getTime() <= now) {
-    db.otpChallenges.splice(idx, 1);
-    writeDb(db);
-    return {
-      ok: false,
-      error: "This verification code has expired. Please request a new code.",
-      status: 400,
-    };
-  }
-
-  if (challenge.attempts >= challenge.maxAttempts) {
-    db.otpChallenges.splice(idx, 1);
-    writeDb(db);
-    return {
-      ok: false,
-      error: "Maximum verification attempts exceeded. Please request a new code.",
-      status: 429,
-    };
-  }
-
-  if (!verifyOtpCodeHash(params.code.trim(), challenge.codeHash)) {
-    const nextAttempts = challenge.attempts + 1;
-    const remaining = challenge.maxAttempts - nextAttempts;
-    if (remaining <= 0) {
-      db.otpChallenges.splice(idx, 1);
-      writeDb(db);
-      return {
-        ok: false,
-        error: "Too many incorrect attempts. Please request a new verification code.",
-        status: 429,
-      };
-    }
-    db.otpChallenges[idx] = { ...challenge, attempts: nextAttempts };
-    writeDb(db);
-    return {
-      ok: false,
-      error: `Invalid verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
-      status: 400,
-    };
-  }
-
-  db.otpChallenges.splice(idx, 1);
-  writeDb(db);
-  return { ok: true, challenge };
 }

@@ -153,9 +153,9 @@ export function DashboardShell({
   );
 
   return (
-    <div className="min-h-screen flex bg-[#050814]">
+    <div className="min-h-screen flex bg-[#030612] hero-glow">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 border-r border-white/10 bg-[#070b1a]/80">
+      <aside className="hidden lg:block w-64 shrink-0 border-r border-white/10 bg-[#060a18]/75 backdrop-blur-2xl">
         <div className="sticky top-0 h-screen">{navContent}</div>
       </aside>
 
@@ -166,7 +166,7 @@ export function DashboardShell({
             className="fixed inset-0 bg-black/70 backdrop-blur-sm"
             onClick={() => setSidebarOpen(false)}
           />
-          <aside className="relative z-10 w-64 bg-[#070b1a] border-r border-white/10 h-full">
+          <aside className="relative z-10 w-64 bg-[#060a18]/95 backdrop-blur-2xl border-r border-white/10 h-full">
             {navContent}
           </aside>
         </div>
@@ -174,7 +174,7 @@ export function DashboardShell({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/10 bg-[#050814]/80 px-4 sm:px-6 backdrop-blur-xl">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/10 bg-[#030612]/65 px-4 sm:px-6 backdrop-blur-2xl">
           <div className="flex items-center gap-3">
             <button
               type="button"

@@ -95,13 +95,7 @@ function ExtensionConnectContent() {
               href={`/login?next=${encodeURIComponent(currentUrl)}`}
               className="flex-1 rounded-xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-violet-500 py-2.5 text-sm font-semibold text-white text-center"
             >
-              Log In to Connect
-            </Link>
-            <Link
-              href={`/signup?next=${encodeURIComponent(currentUrl)}`}
-              className="flex-1 rounded-xl border border-white/15 bg-white/5 py-2.5 text-sm font-semibold text-white text-center"
-            >
-              Sign Up Free
+              Sign In with Social Account
             </Link>
           </div>
         </div>

@@ -1,12 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, FlaskConical, KeyRound, Save, Trash2 } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Check, FlaskConical, KeyRound, Link2, Save, Trash2, Unlink } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { PROVIDER_CATALOG } from "@/lib/ai/providers";
-import type { AIProviderId } from "@/lib/db/types";
+import type { AIProviderId, OAuthProviderId } from "@/lib/db/types";
 
-export default function SettingsPage() {
+interface ConnectedIdentity {
+  id: string;
+  provider: OAuthProviderId;
+  email: string;
+  displayName: string;
+  username?: string;
+}
+
+interface AvailableOAuth {
+  id: OAuthProviderId;
+  name: string;
+  configured: boolean;
+}
+
+function SettingsContent() {
+  const searchParams = useSearchParams();
+  const urlError = searchParams.get("error") || "";
+
   const [provider, setProvider] = useState<AIProviderId>("groq");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -17,6 +35,9 @@ export default function SettingsPage() {
   const [customEndpoint, setCustomEndpoint] = useState("");
   const [fullName, setFullName] = useState("");
 
+  const [connectedOAuth, setConnectedOAuth] = useState<ConnectedIdentity[]>([]);
+  const [availableOAuth, setAvailableOAuth] = useState<AvailableOAuth[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -24,30 +45,55 @@ export default function SettingsPage() {
   const [testResult, setTestResult] = useState("");
   const [error, setError] = useState("");
 
+  async function loadAll() {
+    const [sRes, mRes, pRes] = await Promise.all([
+      fetch("/api/settings"),
+      fetch("/api/auth/me"),
+      fetch("/api/auth/providers"),
+    ]);
+    if (sRes.ok) {
+      const s = await sRes.json();
+      if (s.ok && s.settings) {
+        setProvider(s.settings.preferredProvider || "groq");
+        setModel(s.settings.preferredModel || "");
+        setHasApiKey(Boolean(s.settings.hasApiKey));
+        setApiKeyHint(s.settings.apiKeyHint || "");
+        setCloudflareAccountId(s.settings.cloudflareAccountId || "");
+        setCloudflareEmail(s.settings.cloudflareEmail || "");
+        setCustomEndpoint(s.settings.customEndpoint || "");
+      }
+    }
+    if (mRes.ok) {
+      const m = await mRes.json();
+      if (m.ok && m.user) {
+        setFullName(m.user.fullName || "");
+      }
+    }
+    if (pRes.ok) {
+      const p = await pRes.json();
+      if (p.ok) {
+        setConnectedOAuth(p.connected || []);
+        setAvailableOAuth(p.available || []);
+      }
+    }
+  }
+
   useEffect(() => {
-    Promise.all([fetch("/api/settings"), fetch("/api/auth/me")])
-      .then(async ([sRes, mRes]) => {
-        if (sRes.ok) {
-          const s = await sRes.json();
-          if (s.ok && s.settings) {
-            setProvider(s.settings.preferredProvider || "groq");
-            setModel(s.settings.preferredModel || "");
-            setHasApiKey(Boolean(s.settings.hasApiKey));
-            setApiKeyHint(s.settings.apiKeyHint || "");
-            setCloudflareAccountId(s.settings.cloudflareAccountId || "");
-            setCloudflareEmail(s.settings.cloudflareEmail || "");
-            setCustomEndpoint(s.settings.customEndpoint || "");
-          }
-        }
-        if (mRes.ok) {
-          const m = await mRes.json();
-          if (m.ok && m.user) {
-            setFullName(m.user.fullName || "");
-          }
-        }
-      })
-      .finally(() => setLoading(false));
+    loadAll().finally(() => setLoading(false));
   }, []);
+
+  async function handleUnlinkProvider(providerId: OAuthProviderId) {
+    setError("");
+    setStatusMsg("");
+    const res = await fetch(`/api/auth/providers/${providerId}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setError(data.error || "Could not disconnect provider.");
+      return;
+    }
+    await loadAll();
+    setStatusMsg(`Disconnected ${providerId} sign-in method.`);
+  }
 
   const activeProviderMeta = PROVIDER_CATALOG.find((p) => p.id === provider) || PROVIDER_CATALOG[0];
 
@@ -142,14 +188,82 @@ export default function SettingsPage() {
     }
   }
 
+  const displayError = error || urlError;
+
   return (
     <div className="space-y-8 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-white">Settings &amp; AI Providers</h1>
+        <h1 className="text-2xl font-bold text-white">Settings &amp; Connected Accounts</h1>
         <p className="text-sm text-slate-400 mt-1">
-          Configure your profile and server-side AI provider credentials.
+          Manage your profile, connected social login providers, and server-side AI credentials.
         </p>
       </div>
+
+      {/* Connected Social Login Providers */}
+      <Card className="space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-white">Connected Sign-In Providers</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Link Google, LinkedIn, Facebook, or X to access this same unified Social Engage AI
+            account.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {availableOAuth.map((item) => {
+            const linked = connectedOAuth.find((c) => c.provider === item.id);
+            return (
+              <div
+                key={item.id}
+                className="flex items-center justify-between rounded-xl border border-white/10 bg-[#060916]/80 px-3.5 py-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-white">{item.name}</span>
+                    {linked ? (
+                      <Badge variant="emerald">Connected</Badge>
+                    ) : (
+                      <Badge variant="default">Not linked</Badge>
+                    )}
+                  </div>
+                  <p className="truncate text-[11px] text-slate-400 mt-0.5">
+                    {linked
+                      ? linked.email || (linked.username ? `@${linked.username}` : linked.displayName)
+                      : item.configured
+                        ? "Ready to link"
+                        : "OAuth keys not configured"}
+                  </p>
+                </div>
+
+                {linked ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={connectedOAuth.length <= 1}
+                    onClick={() => handleUnlinkProvider(item.id)}
+                    title={
+                      connectedOAuth.length <= 1
+                        ? "Keep at least one sign-in provider"
+                        : `Disconnect ${item.name}`
+                    }
+                  >
+                    <Unlink className="h-3.5 w-3.5" />
+                  </Button>
+                ) : (
+                  <a
+                    href={`/api/auth/oauth/${item.id}?link=1&next=/dashboard/settings`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    Link
+                  </a>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
 
       <Card>
         {loading ? (
@@ -291,9 +405,9 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            {error && (
+            {displayError && (
               <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
-                {error}
+                {displayError}
               </div>
             )}
             {statusMsg && (
@@ -322,5 +436,13 @@ export default function SettingsPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<div className="text-sm text-slate-400">Loading settings...</div>}>
+      <SettingsContent />
+    </Suspense>
   );
 }

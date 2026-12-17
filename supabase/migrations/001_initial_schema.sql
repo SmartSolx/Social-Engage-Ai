@@ -172,3 +172,25 @@ CREATE POLICY "usage_select_own" ON public.usage_records FOR SELECT USING (auth.
 
 -- Extension Devices: users can view & revoke their own devices
 CREATE POLICY "devices_all_own" ON public.extension_devices FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- 9. OAuth Identities (Unified Social-Login-Only Authentication: Google, LinkedIn, Facebook, X)
+CREATE TABLE IF NOT EXISTS public.oauth_identities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK (provider IN ('google', 'linkedin', 'facebook', 'x')),
+  provider_user_id TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  display_name TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  username TEXT DEFAULT '',
+  last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (provider, provider_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_oauth_identities_user_id ON public.oauth_identities(user_id);
+
+ALTER TABLE public.oauth_identities ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "oauth_identities_select_own" ON public.oauth_identities FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY "oauth_identities_delete_own" ON public.oauth_identities FOR DELETE USING (auth.uid() = user_id);

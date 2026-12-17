@@ -4,16 +4,30 @@ export type UserRole = "user" | "admin";
 export type PlanId = "free" | "pro" | "premium";
 export type SubscriptionStatus = "active" | "canceled" | "past_due" | "trialing";
 export type AIProviderId = "groq" | "gemini" | "openrouter" | "cloudflare" | "custom";
+export type OAuthProviderId = "google" | "linkedin" | "facebook" | "x";
 
 export interface Profile {
   id: string;
   email: string;
-  passwordHash: string;
   fullName: string;
   avatarUrl: string;
   role: UserRole;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface OAuthIdentity {
+  id: string;
+  userId: string;
+  provider: OAuthProviderId;
+  providerUserId: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  avatarUrl: string;
+  username?: string;
+  lastLoginAt: string;
+  createdAt: string;
 }
 
 export interface WritingPersona {

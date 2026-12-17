@@ -2,10 +2,13 @@
 
 All endpoints are served under `/api/*` in `web/src/app/api/`.
 
-## Health & Auth
+## Health & Auth (Social Login Only — OAuth 2.0 / OIDC)
 - `GET /api/health` — Returns service status and active storage mode.
-- `POST /api/auth/register` — Body: `{ email, password, fullName }`. Sets HTTP-only `se_session` cookie.
-- `POST /api/auth/login` — Body: `{ email, password }`. Sets HTTP-only `se_session` cookie.
+- `GET /api/auth/oauth/providers` — Lists the 4 social providers (`google`, `linkedin`, `facebook`, `x`) and their configuration status.
+- `GET /api/auth/oauth/[provider]` — Initiates OAuth 2.0 / OIDC login (or provider linking with `?link=1`) with signed CSRF `state` and PKCE `code_challenge`.
+- `GET /api/auth/oauth/[provider]/callback` — Validates `state`, exchanges `code` + `code_verifier`, resolves or creates the unified `Profile`, and sets the HTTP-only `se_session` cookie.
+- `GET /api/auth/providers` — Lists connected social providers for the authenticated user.
+- `DELETE /api/auth/providers/[provider]` — Unlinks a secondary social provider (blocks unlinking the last remaining provider).
 - `POST /api/auth/logout` — Clears `se_session` cookie.
 - `GET /api/auth/me` — Returns authenticated profile, subscription, usage summary, and extension devices.
 - `PATCH /api/auth/me` — Updates `fullName`.
